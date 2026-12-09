@@ -1,138 +1,64 @@
-import json
+"""get_nengkai_info：能开余额 / 包月费查询，subsid 走注入的连接池。"""
 import logging
 from datetime import datetime
-from typing import Optional, Annotated
+from typing import Annotated
 
-import httpx
-from langchain_core.messages import ToolMessage
+from langchain.tools import tool
 from langchain_core.tools import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field
-from langchain.tools import tool
 
 from app.core.tools.base.registry import tool_registry
-from app.services.nengkai.get_baoyuefei_data import get_baoyuefei_data, get_subsid_by_tel
-from app.services.nengkai.get_balance_data import get_balance_data
+from app.core.tools.base.result import tool_command
+from app.infra.resources import AppResources
+from app.services.nengkai.baoyuefei import extract_busiinfos, to_display
 
 logger = logging.getLogger(__name__)
-api_client = httpx.AsyncClient(timeout=300)
 
 
-# 1. 定义输入 Schema (BusinessInfo)
-class BusinessInfo(BaseModel):
-    """
-    Input schema for calling get_nengkai_info.
-    """
-    api_name: Optional[str] = Field(..., description="能开接口名称")
+class NengkaiQueryArgs(BaseModel):
+    api_name: str = Field(..., description="能开接口名称：balance / baoyuefei")
 
 
-# 2. 使用 @tool 装饰器定义工具
 @tool_registry.register("executor_tools")
-@tool(args_schema=BusinessInfo)
-async def get_nengkai_info(api_name: str,
-                           state: Annotated[dict, InjectedState],
-                           tool_call_id: Annotated[str, InjectedToolCallId]) -> Command:
-    """
-    调用能开API接口查询，用于获取用户的具体数据。
-    """
-
-    nk_query_parameter = state.get("nk_query_parameter", {})
-    logger.info(f"正在调用能开接口...")
-    logger.info(f"能开接口参数为 {nk_query_parameter}")
+@tool(args_schema=NengkaiQueryArgs)
+async def get_nengkai_info(
+    api_name: str,
+    state: Annotated[dict, InjectedState],
+    tool_call_id: Annotated[str, InjectedToolCallId],
+) -> Command:
+    """调用能开 API 接口查询用户具体数据。"""
+    resources: AppResources = state["resources"]
+    nk_params = state.get("nk_query_parameter") or {}
+    tel = str(nk_params.get("TELNUM") or "")
+    if not tel:
+        return tool_command(tool_call_id, error="缺少必要的 手机号 查询参数")
 
     try:
-        tel = nk_query_parameter.get("TELNUM")
-        if not tel:
-            return Command(
-                update={
-                    "needs_chart": False,
-                    "messages": [
-                        ToolMessage(
-                            content=json.dumps({"code": 1, "msg": "缺少必要的 手机号 查询参数"},
-                                               ensure_ascii=False, indent=2),
-                            tool_call_id=tool_call_id
-                        )
-                    ]
-                }
-            )
+        if api_name == "balance":
+            data = await resources.nengkai.query_balance(tel)
+            return tool_command(tool_call_id, data=data)
 
         if api_name == "baoyuefei":
-            # 1. 从 state 中获取基础查询参数
-            cycle = nk_query_parameter.get("CYCLE")
-            if not cycle:
-                now = datetime.now()
-                # 构造当月1号的日期对象
-                first_day_of_month = datetime(now.year, now.month, 1)
-                cycle = first_day_of_month.strftime('%Y%m%d')
-
-            # 2. 通过手机号查询 subsid
-            logger.info(f"正在通过手机号 {tel} 查询 subsid...")
-            subsid = await get_subsid_by_tel(tel)
-
+            cycle = str(nk_params.get("CYCLE") or datetime.now().replace(day=1).strftime("%Y%m%d"))
+            subsid = await resources.gbase.fetch_subsid(tel)
             if not subsid:
-                return Command(
-                    update={
-                        "needs_chart": False,
-                        "messages": [
-                            ToolMessage(
-                                content=json.dumps({"code": 1, "msg": f"未能根据手机号 {tel} 查询到有效的 subsid"},
-                                                   ensure_ascii=False, indent=2),
-                                tool_call_id=tool_call_id
-                            )
-                        ]
-                    }
+                return tool_command(
+                    tool_call_id, error=f"未能根据手机号 {tel} 查询到有效的 subsid"
                 )
-
-            logger.info(f"查询到 subsid: {subsid}")
-
-            # 3. 调用主函数获取包月费数据
-            data, pprint_data = await get_baoyuefei_data(tel, subsid, cycle)
-
-            return Command(
-                update={
-                    # 更新你的自定义状态
-                    "needs_chart": True,
-                    "chart_type": 3,
-                    "chart_content": data,
-                    "messages": [
-                        ToolMessage(
-                            content=json.dumps({"code": 0, "msg": "success", "data": pprint_data},
-                                               ensure_ascii=False, indent=2),
-                            tool_call_id=tool_call_id
-                        )
-                    ]
-                }
+            raw = await resources.nengkai.query_baoyuefei(tel, subsid, cycle)
+            items = extract_busiinfos(raw)
+            return tool_command(
+                tool_call_id,
+                data=to_display(items),
+                needs_chart=True,
+                chart_type=3,
+                chart_content=items,
             )
 
-        if api_name == "balance":
-            data = await get_balance_data(tel)
-            return Command(
-                update={
-                    "messages": [
-                        ToolMessage(
-                            content=json.dumps({"code": 0, "msg": "success", "data": data},
-                                               ensure_ascii=False, indent=2),
-                            tool_call_id=tool_call_id
-                        )
-                    ]
-                }
-            )
-
-    except Exception as e:
-        error_content = json.dumps(
-            {"code": 1, "msg": f"调用 get_nengkai_info 工具获取数据失败：：{str(e)}"},
-            ensure_ascii=False,
-            indent=2
-        )
-        return Command(
-            update={
-                "needs_chart": False,
-                "messages": [
-                    ToolMessage(
-                        content=error_content,
-                        tool_call_id=tool_call_id
-                    )
-                ]
-            }
-        )
+        # 原实现在此隐式返回 None，会让工具调用链路崩溃
+        return tool_command(tool_call_id, error=f"不支持的能开接口名称：{api_name}")
+    except Exception as exc:
+        logger.exception("调用 get_nengkai_info 工具失败 api_name=%s", api_name)
+        return tool_command(tool_call_id, error=f"调用 get_nengkai_info 工具获取数据失败：{exc}")
