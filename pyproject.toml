@@ -14,8 +14,7 @@ dependencies = [
     "pydantic-settings>=2.2,<3",
     "httpx>=0.27,<1",
     "aiomysql>=0.2,<1",
-    "loguru>=0.7,<1",
-    # create_agent / AgentMiddleware / ToolRetryMiddleware 属于 LangChain 1.x API
+    # create_agent / AgentMiddleware 属于 LangChain 1.x API
     "langchain>=1.0,<2",
     "langchain-openai>=1.0,<2",
     "langgraph>=1.0,<2",

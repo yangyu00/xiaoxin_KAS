@@ -5,6 +5,10 @@ import aiomysql
 
 from app.config.settings import Settings
 
+# 协议常量，不随部署环境变化，不再作为配置键外置
+PORT = 5258
+DB = "opera"
+
 
 class GBasePool:
     def __init__(self, settings: Settings):
@@ -14,10 +18,10 @@ class GBasePool:
     async def start(self) -> "GBasePool":
         self._pool = await aiomysql.create_pool(
             host=self._settings.gbase_host,
-            port=self._settings.gbase_port,
+            port=PORT,
             user=self._settings.gbase_user,
             password=self._settings.gbase_password.get_secret_value(),
-            db=self._settings.gbase_db,
+            db=DB,
             charset="utf8mb4",
             cursorclass=aiomysql.DictCursor,
             autocommit=True,

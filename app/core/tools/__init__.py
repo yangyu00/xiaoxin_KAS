@@ -1,4 +1,7 @@
-"""工具包导入即完成注册（替代原 pkgutil 动态扫描，行为可预测）。"""
-from . import get_knowledge, get_nengkai_info, get_zhice_info, invoke_agent  # noqa: F401
+"""Executor Agent 的工具清单：显式列表，无注册表、无 import 副作用。"""
+from app.core.tools.get_knowledge import get_knowledge
+from app.core.tools.get_nengkai_info import get_nengkai_info
+from app.core.tools.get_zhice_info import get_zhice_info
+from app.core.tools.invoke_agent import invoke_agent
 
-__all__ = ["get_knowledge", "get_nengkai_info", "get_zhice_info", "invoke_agent"]
+TOOLS = [get_knowledge, get_nengkai_info, get_zhice_info, invoke_agent]

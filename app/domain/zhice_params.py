@@ -52,10 +52,15 @@ def build_zhice_payload(
     params: Dict[str, Any],
     *,
     staff_no: str = "00000000",
-    prodid_fallback: str = "",
 ) -> Dict[str, Any]:
-    """构造智策上游请求体。LLM 传入的 prodid 优先，state 中的值仅作兜底。"""
+    """构造智策上游请求体。
+
+    prodid 的「LLM 传参优先、state 兜底」已在 get_zhice_info 工具层做完，
+    这里只按传入的 params 取值，不再接第二份 fallback。
+    """
     p = normalize_time_params(api_code, params)
+    # time_tj 只用于推导 starttime/endtime，按上游契约不进 businessInfo；
+    # time_jf 是上游字段，需要原样透传。
     business_info = {
         "operid": p.get("operid") or "",
         "servnumber": p.get("servnumber") or "",
@@ -63,7 +68,7 @@ def build_zhice_payload(
         "starttime": p.get("starttime") or "",
         "endtime": p.get("endtime") or "",
         "time_jf": p.get("time_jf") or "",
-        "prodid": p.get("prodid") or prodid_fallback or "",
+        "prodid": p.get("prodid") or "",
         "errinfo": p.get("errinfo") or "",
         "inv_id": p.get("inv_id") or "",
         "cycle": p.get("cycle") or "",

@@ -5,12 +5,11 @@ from typing import AsyncIterator, Optional
 
 import uvicorn
 from fastapi import FastAPI
+from langchain_openai import ChatOpenAI
 
 from app.api.routes import router
 from app.config.settings import get_settings
-from app.core.agent.llm_clients import build_exec_llm
 from app.core.agent.workflow import MultiAPIWorkflow
-from app.core.tools.base.registry import tool_registry
 from app.infra.resources import AppResources
 
 logging.basicConfig(
@@ -29,16 +28,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resources = await AppResources.create(settings)
         app.state.resources = resources
 
-        llm = build_exec_llm(settings)
+        llm = ChatOpenAI(
+            base_url=settings.exec_llm_base_url,
+            model=settings.exec_llm_model_name,
+            api_key=settings.exec_llm_api_key.get_secret_value(),
+            temperature=settings.exec_llm_temperature,
+            timeout=settings.http_request_timeout,
+            # 重试共三层，互不覆盖：此处为 SDK 网络层；提示词里是模型层业务重试（≤2 次）；
+            # 能开客户端里是上游接口层（MAX_ATTEMPTS）。不要在工具层再加一层。
+            max_retries=settings.llm_max_retries,
+            stream_options={"include_usage": True},
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+        )
         if settings.llm_health_check_on_startup:
             await llm.ainvoke([("human", "你好")])
             logger.info("✅ LLM 健康检查通过")
 
         app.state.workflow = MultiAPIWorkflow(llm, resources, settings)
-        logger.info(
-            "✅ Workflow 初始化完成，已注册工具 %d 个",
-            len(tool_registry.get_all_tools("executor_tools")),
-        )
+        logger.info("✅ Workflow 初始化完成")
         yield
     except Exception:
         logger.critical("❌ 应用启动失败", exc_info=True)

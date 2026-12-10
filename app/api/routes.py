@@ -6,27 +6,22 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.domain.dtos import AiAlgoRequestDTO
-from app.utils.response_builder import build_error_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _workflow(request: Request):
-    workflow = getattr(request.app.state, "workflow", None)
-    if workflow is None:
-        raise RuntimeError("Workflow 未初始化，服务尚未就绪")
-    return workflow
-
-
 @router.post("/multi_api")
 async def multi_api(payload: AiAlgoRequestDTO, request: Request) -> Any:
-    try:
-        workflow = _workflow(request)
-    except RuntimeError as exc:
+    workflow = getattr(request.app.state, "workflow", None)
+    if workflow is None:
         return JSONResponse(
             status_code=503,
-            content=build_error_response(payload.session_id, str(exc)).model_dump(),
+            content={
+                "code": 500,
+                "message": "Workflow 未初始化，服务尚未就绪",
+                "data": {"session_id": payload.session_id},
+            },
         )
 
     logger.info(

@@ -7,10 +7,6 @@ import httpx
 from app.domain.zhice_params import build_zhice_payload
 
 
-class ZhiceError(RuntimeError):
-    """智策上游返回业务错误。"""
-
-
 @dataclass
 class ZhiceResult:
     data: Any
@@ -50,17 +46,15 @@ class ZhiceService:
         self._staff_no = staff_no
 
     async def query(self, api_code: str, params: Dict[str, Any]) -> ZhiceResult:
-        payload = build_zhice_payload(
-            api_code, params, staff_no=self._staff_no, prodid_fallback=str(params.get("prodid") or "")
-        )
+        payload = build_zhice_payload(api_code, params, staff_no=self._staff_no)
         response = await self._client.post(self._url, json=payload)
         response.raise_for_status()
         body = response.json()
 
         if str(body.get("code")) == "-1":
-            raise ZhiceError(str(body.get("msg") or "智策上游返回失败"))
+            raise RuntimeError(str(body.get("msg") or "智策上游返回失败"))
 
         result = body.get("result", {})
-        if "YESY_ZJYEBD" in api_code:
+        if api_code == "YESY_ZJYEBD":
             return ZhiceResult(data=result, chart=build_balance_chart(result), chart_type=2)
         return ZhiceResult(data=result)

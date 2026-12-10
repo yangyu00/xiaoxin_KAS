@@ -12,7 +12,6 @@ from app.services.zhice_service import ZhiceService
 
 @dataclass
 class AppResources:
-    settings: Settings
     http: httpx.AsyncClient
     rag: RAGService
     zhice: ZhiceService
@@ -24,7 +23,6 @@ class AppResources:
         http = httpx.AsyncClient(timeout=float(settings.http_request_timeout))
         gbase = await GBasePool(settings).start()
         return cls(
-            settings=settings,
             http=http,
             rag=RAGService(http, settings.query_knowledge_by_ids_url),
             zhice=ZhiceService(http, settings.user_info_api_url, settings.zhice_staff_no),

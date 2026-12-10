@@ -1,17 +1,16 @@
-"""Executor Agent 中间件：提示词注入、工具监控、重定向与图表事件。"""
+"""Executor Agent 中间件：提示词注入、工具监控、重定向终止、空回复兜底。"""
 import datetime
 import json
 import logging
 import time
 from typing import Any, Awaitable, Callable
 
-from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import StateT, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
-from langgraph.types import Command
 from langgraph.typing import ContextT
 
 from app.config.settings import Settings
@@ -30,16 +29,6 @@ def _maybe_json(content: Any) -> Any:
     return content
 
 
-def _response_data(result: Any) -> Any:
-    """从 ToolMessage 或 Command 中安全提取工具返回内容，供监控事件展示。"""
-    if isinstance(result, Command):
-        messages = (result.update or {}).get("messages") or []
-        if messages and isinstance(messages[0], ToolMessage):
-            return _maybe_json(messages[0].content)
-        return "Command returned without standard message."
-    return _maybe_json(getattr(result, "content", None))
-
-
 class ExecutorMiddleware(AgentMiddleware):
     state_schema = ExecutorCustomState
 
@@ -49,7 +38,6 @@ class ExecutorMiddleware(AgentMiddleware):
     async def abefore_model(self, state: StateT, runtime: Runtime[ContextT]) -> dict[str, Any] | None:
         if state.get("messages"):
             return None
-
         system_prompt = build_system_prompt(state.get("main_sop", ""), self._settings.run_mode)
         user_prompt = build_user_prompt(
             current_date=datetime.datetime.now().strftime("%Y-%m-%d"),
@@ -60,29 +48,20 @@ class ExecutorMiddleware(AgentMiddleware):
         logger.debug("Executor system prompt:\n%s", system_prompt)
         return {"messages": [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]}
 
-    async def awrap_model_call(
-        self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]
-    ) -> ModelResponse:
-        return await handler(request)
-
     async def awrap_tool_call(
         self,
         request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        tool_name = request.tool_call["name"]
-        tool_args = request.tool_call["args"]
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage]],
+    ) -> ToolMessage:
         start_time = time.perf_counter()
         result = await handler(request)
-        duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
-
         get_stream_writer()(
             {
                 "type": "tool_monitor",
-                "tool_name": tool_name,
-                "input_args": tool_args,
-                "duration_ms": duration_ms,
-                "response_data": _response_data(result),
+                "tool_name": request.tool_call["name"],
+                "input_args": request.tool_call["args"],
+                "duration_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                "response_data": _maybe_json(result.content),
             }
         )
         return result
@@ -93,36 +72,26 @@ class ExecutorMiddleware(AgentMiddleware):
         if not messages:
             return None
         last_msg = messages[-1]
-        if not isinstance(last_msg, AIMessage):
+        if not isinstance(last_msg, AIMessage) or not getattr(last_msg, "tool_calls", None):
             return None
-        tool_calls = getattr(last_msg, "tool_calls", None)
-        if not tool_calls:
-            return None
-
-        tc = tool_calls[-1]
-        tc_name = tc.get("name", "")
-        if tc_name == "invoke_agent":
+        tc = last_msg.tool_calls[-1]
+        if tc.get("name") == "invoke_agent":
             get_stream_writer()(
-                {"type": "redirection", "tool_name": tc_name, "input_args": tc.get("args", {})}
+                {"type": "redirection", "tool_name": "invoke_agent", "input_args": tc.get("args", {})}
             )
             return {"jump_to": "end"}
         return None
 
     async def aafter_agent(self, state: StateT, runtime: Runtime[ContextT]) -> dict[str, Any] | None:
-        writer = get_stream_writer()
-        if state.get("needs_chart"):
-            writer(
-                {
-                    "type": "formTable",
-                    "answerType": state.get("chart_type", 0),
-                    "content": state.get("chart_content") or {},
-                }
-            )
-
         messages = state.get("messages") or []
-        if len(messages) != 3:
-            return None
-        last_msg = messages[-1]
-        if isinstance(last_msg, AIMessage) and not last_msg.content:
-            writer({"type": "warning", "content": "大模型异常，请尝试再问一遍"})
+        last = messages[-1] if messages else None
+        # 两种情况都算「没产出最终回复」：末条 AI 空且无工具调用；
+        # 或末条是 ToolMessage（工具跑完了，模型却没有再生成回复）。
+        no_final_answer = isinstance(last, ToolMessage) or (
+            isinstance(last, AIMessage)
+            and not last.content
+            and not getattr(last, "tool_calls", None)
+        )
+        if no_final_answer:
+            get_stream_writer()({"type": "warning", "content": "大模型异常，请尝试再问一遍"})
         return None

@@ -73,7 +73,7 @@ $main_sop
     *   **注意**：如果工具成功返回了 JSON 结构，但内部字段值为空列表 `[]` 或 null，这属于**正常业务返回**，**严禁**触发重试或报错流程。
     *   **重试步骤**（仅在出现错误提示时执行）：
         1.  对照问题检视servnumber（手机号）是否完整、正确。
-        2.  修正后重试，最多允许 **2次**。
+        2.  修正后重新调用该工具，最多允许 **2次**（这是你在模型层的业务重试；底层 SDK 与上游接口自身的无感重试不计入此数，不要重复叠加）。
     *   **最终兜底**：若重试 2 次仍存在错误提示，返回："接口数据异常，请联系后台人员核查接口情况。"
 
 ## 输入数据格式
@@ -99,7 +99,7 @@ def build_system_prompt(main_sop: str, run_mode: str) -> str:
         if run_mode == "TEST"
         else ""
     )
-    return SYSTEM_PROMPT_TEMPLATE.substitute(main_sop=main_sop or "", test_output=test_output)
+    return SYSTEM_PROMPT_TEMPLATE.safe_substitute(main_sop=main_sop or "", test_output=test_output)
 
 
 def build_user_prompt(
@@ -108,7 +108,7 @@ def build_user_prompt(
     additional_info: Optional[str],
     zc_query_parameter: Dict[str, Any],
 ) -> str:
-    return USER_PROMPT_TEMPLATE.substitute(
+    return USER_PROMPT_TEMPLATE.safe_substitute(
         current_date=current_date,
         user_query=user_query,
         additional_info=additional_info or "",

@@ -1,15 +1,10 @@
 """Milvus 知识库 query_by_ids 客户端，复用共享 httpx 客户端。"""
+import logging
 from typing import Any, Dict, List, Optional
 
 import httpx
-from loguru import logger
-from pydantic import BaseModel, Field
 
-
-class QueryByIdsRequest(BaseModel):
-    ids: List[str] = Field(...)
-    collection_name: Optional[str] = None
-    region_num: Optional[str] = None
+logger = logging.getLogger(__name__)
 
 
 class RAGService:
@@ -25,15 +20,19 @@ class RAGService:
         region_num: Optional[str] = None,
         timeout: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
-        """按 ID 查知识，转换为下游使用的 QA 字典列表；失败返回空列表。"""
+        """按 ID 查知识，转换为下游使用的 QA 字典列表。
+
+        业务空（上游正常返回 data=[]）返回空列表；HTTP 错误 / 超时 / 解析失败
+        一律抛 RuntimeError，避免把系统故障伪装成「未找到知识」。
+        """
         if not ids:
             return []
 
-        payload = QueryByIdsRequest(
-            ids=[str(i) for i in ids],
-            collection_name=collection_name,
-            region_num=region_num,
-        ).model_dump(exclude_none=True)
+        payload: Dict[str, Any] = {"ids": [str(i) for i in ids]}
+        if collection_name:
+            payload["collection_name"] = collection_name
+        if region_num:
+            payload["region_num"] = region_num
 
         try:
             response = await self._client.post(
@@ -43,15 +42,15 @@ class RAGService:
             results = response.json().get("data") or []
         except httpx.HTTPStatusError as exc:
             logger.error(
-                "RAG query_by_ids HTTP 错误 ids={} status={} body={}",
+                "RAG query_by_ids HTTP 错误 ids=%s status=%s body=%s",
                 ids,
                 exc.response.status_code,
                 exc.response.text,
             )
-            return []
-        except Exception:
-            logger.exception("RAG query_by_ids 调用失败 ids={}", ids)
-            return []
+            raise RuntimeError(f"知识库接口 HTTP {exc.response.status_code}") from exc
+        except Exception as exc:
+            logger.exception("RAG query_by_ids 调用失败 ids=%s", ids)
+            raise RuntimeError(f"知识库接口调用失败：{exc}") from exc
 
         qa_list: List[Dict[str, Any]] = []
         for idx, item in enumerate(results):

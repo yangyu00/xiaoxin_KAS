@@ -12,9 +12,3 @@ class AiAlgoRequestDTO(BaseModel):
     nk_query_parameter: Dict[str, Any] = Field(default_factory=dict)
     session_id: str = ""
     region_num: str = ""
-
-
-class AiAlgoResponseDTO(BaseModel):
-    code: int
-    message: str
-    data: Dict[str, Any] = Field(default_factory=dict)

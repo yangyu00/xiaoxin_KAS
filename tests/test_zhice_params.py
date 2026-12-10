@@ -47,7 +47,6 @@ class TestBuildPayload(unittest.TestCase):
             "GENERIC",
             {"servnumber": "15000000000", "region": "531", "prodid": "from-llm"},
             staff_no="00000001",
-            prodid_fallback="from-state",
         )
         self.assertEqual(payload["staffNo"], "00000001")
         self.assertEqual(payload["apiCode"], "GENERIC")
@@ -55,11 +54,12 @@ class TestBuildPayload(unittest.TestCase):
         self.assertEqual(info["servnumber"], "15000000000")
         self.assertEqual(info["region"], "531")
         self.assertEqual(info["prodid"], "from-llm")
+        # time_tj 只用于推导时间窗，按上游契约不进 businessInfo
         self.assertNotIn("time_tj", info)
 
-    def test_prodid_fallback(self):
-        payload = build_zhice_payload("GENERIC", {}, prodid_fallback="from-state")
-        self.assertEqual(payload["businessInfo"]["prodid"], "from-state")
+    def test_missing_prodid_is_empty_string(self):
+        payload = build_zhice_payload("GENERIC", {})
+        self.assertEqual(payload["businessInfo"]["prodid"], "")
 
     def test_empty_values_are_normalized(self):
         payload = build_zhice_payload("GENERIC", {"region": None, "starttime": None})
